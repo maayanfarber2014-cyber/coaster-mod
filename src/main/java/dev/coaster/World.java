@@ -47,7 +47,7 @@ final class World {
                 box(server, UUID.randomUUID(), "coaster_rail", p, yaw, pitch, "red_concrete", side, -0.15, -0.6, 0.1, 0.12, 1.2);
             }
             if (i % 2 == 0) {
-                box(server, UUID.randomUUID(), "coaster_rail", p, yaw, pitch, "gray_concrete", -0.6, -0.25, -0.1, 1.2, 0.1, 0.2);
+                box(server, UUID.randomUUID(), "coaster_rail", p, yaw, pitch, "red_concrete", -0.6, -0.25, -0.1, 1.2, 0.1, 0.2);
             }
             if (i % 8 == 0 && dir.y > -0.5 && dir.y < 0.5) {
                 box(server, UUID.randomUUID(), "coaster_rail", p, 0, 0, "light_gray_concrete", -0.1, -4.25, -0.1, 0.2, 4, 0.2);

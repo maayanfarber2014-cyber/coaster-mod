@@ -56,6 +56,8 @@ final class CoasterCommands {
             r.remove(c.getSource().getServer());
             return null;
         }));
+        root.then(action("scan", Role.SETUP, (c, p, r) -> moving(r) ? "הרכבת בנסיעה" : r.scan(c.getSource().getServer(),
+                p.position(), new Vec3(p.getDirection().getStepX(), 0, p.getDirection().getStepZ()))));
         root.then(action("demo", Role.SETUP, (c, p, r) -> {
             if (moving(r)) return "הרכבת בנסיעה";
             Vec3 forward = new Vec3(p.getDirection().getStepX(), 0, p.getDirection().getStepZ());

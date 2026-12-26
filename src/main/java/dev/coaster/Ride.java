@@ -12,9 +12,11 @@ import java.util.List;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec3;
 
@@ -22,8 +24,10 @@ import net.minecraft.world.phys.Vec3;
 public final class Ride {
     public enum State { READY, RUNNING, FINISHING, STOPPED, EMERGENCY, MAINTENANCE }
 
-    private static final double SPACING = 1.8, LIFT_SPEED = 0.22, MAX_SPEED = 0.9;
-    private static final int PARTS = 3; // seat + body + backrest
+    private static final double SPACING = 2.3, LIFT_SPEED = 0.22, MAX_SPEED = 0.9;
+    private static final int PARTS = 10; // seat + 9 decorations
+
+    private static final String[] COLORS = {"red", "orange", "yellow", "lime", "light_blue", "blue", "purple", "pink"};
 
     static Ride current = new Ride();
 
@@ -179,15 +183,29 @@ public final class Ride {
             double d = -car * SPACING;
             Vec3 p = track.at(d), dir = track.direction(d);
             float yaw = Track.yaw(dir), pitch = Track.pitch(dir);
-            UUID seat = UUID.randomUUID(), body = UUID.randomUUID(), back = UUID.randomUUID();
+            UUID seat = UUID.randomUUID();
             World.run(server, "summon minecraft:minecart " + World.pos(p) + " {" + World.uuid(seat)
                     + ",Tags:[\"coaster\",\"coaster_train\"],NoGravity:1b,Invulnerable:1b}");
-            String color = car == 0 ? "gold_block" : "blue_concrete";
-            World.box(server, body, "coaster_train", p, yaw, pitch, color, -0.7, -0.05, -0.8, 1.4, 0.3, 1.6);
-            World.box(server, back, "coaster_train", p, yaw, pitch, color, -0.6, 0.2, -0.85, 1.2, 0.8, 0.15);
             train.add(seat);
-            train.add(body);
-            train.add(back);
+            String c = COLORS[car % COLORS.length] + "_concrete";
+            // block, x, y, z, width, height, length (relative to the seat, +z is forward)
+            Object[][] shape = {
+                {c, -0.75, -0.05, -0.9, 1.5, 0.2, 1.8},               // floor
+                {c, -0.8, 0.1, -0.9, 0.15, 0.45, 1.8},                // side
+                {c, 0.65, 0.1, -0.9, 0.15, 0.45, 1.8},                // side
+                {c, -0.6, 0.15, -0.95, 1.2, 1.0, 0.2},                // backrest
+                {"iron_block", -0.6, 0.55, 0.35, 1.2, 0.1, 0.1},      // safety bar
+                {"black_concrete", -0.85, -0.3, -0.7, 0.2, 0.3, 1.4}, // wheels
+                {"black_concrete", 0.65, -0.3, -0.7, 0.2, 0.3, 1.4},  // wheels
+                car == 0 ? new Object[] {c, -0.6, 0.0, 0.9, 1.2, 0.4, 0.5} : new Object[] {"iron_block", -0.1, -0.05, 0.9, 0.2, 0.15, 0.5},
+                car == 0 ? new Object[] {"sea_lantern", -0.3, 0.1, 1.4, 0.6, 0.2, 0.1} : new Object[] {"white_concrete", -0.82, 0.3, -0.9, 1.64, 0.08, 0.08}
+            };
+            for (Object[] part : shape) {
+                UUID id = UUID.randomUUID();
+                World.box(server, id, "coaster_train", p, yaw, pitch, (String) part[0], (double) part[1], (double) part[2],
+                        (double) part[3], (double) part[4], (double) part[5], (double) part[6]);
+                train.add(id);
+            }
         }
         built = true;
         ticks = 0;
@@ -198,6 +216,60 @@ public final class Ride {
         state = State.READY;
         save();
         return null;
+    }
+
+    /** Follows the track blocks from the station block near the player, then builds the ride. */
+    String scan(MinecraftServer server, Vec3 player, Vec3 facing) {
+        ServerLevel level = server.overworld();
+        List<BlockPos> stations = find(level, BlockPos.containing(player.x, player.y, player.z), 4, CoasterMod.STATION.get());
+        if (stations.isEmpty()) return "עמוד ליד בלוק התחנה";
+        BlockPos start = stations.get(0);
+        List<BlockPos> route = new ArrayList<>();
+        Set<BlockPos> seen = new HashSet<>();
+        route.add(start);
+        seen.add(start);
+        BlockPos at = start;
+        Vec3 heading = facing;
+        while (route.size() < 2000) {
+            if (route.size() > 8 && at.distSqr(start) <= 3) break;
+            BlockPos best = null;
+            double bestScore = Double.MAX_VALUE;
+            for (BlockPos p : find(level, at, 6, CoasterMod.TRACK.get())) {
+                if (seen.contains(p)) continue;
+                Vec3 step = new Vec3(p.getX() - at.getX(), p.getY() - at.getY(), p.getZ() - at.getZ());
+                double ahead = step.normalize().dot(heading);
+                double score = step.length() - 2 * ahead;
+                if (ahead > -0.3 && score < bestScore) {
+                    best = p;
+                    bestScore = score;
+                }
+            }
+            if (best == null) break;
+            heading = new Vec3(best.getX() - at.getX(), best.getY() - at.getY(), best.getZ() - at.getZ()).normalize();
+            at = best;
+            route.add(at);
+            seen.add(at);
+        }
+        if (route.size() < 8 || at.distSqr(start) > 40) {
+            return "המסלול לא נסגר. הוא נעצר ב: " + at.getX() + " " + at.getY() + " " + at.getZ();
+        }
+        remove(server);
+        points.clear();
+        for (BlockPos p : route) points.add(new Vec3(p.getX() + 0.5, p.getY() + 1.1, p.getZ() + 0.5));
+        return build(server);
+    }
+
+    private static List<BlockPos> find(ServerLevel level, BlockPos center, int r, Block block) {
+        List<BlockPos> found = new ArrayList<>();
+        for (int x = -r; x <= r; x++) {
+            for (int y = -r; y <= r; y++) {
+                for (int z = -r; z <= r; z++) {
+                    BlockPos p = center.offset(x, y, z);
+                    if (level.getBlockState(p).is(block)) found.add(p);
+                }
+            }
+        }
+        return found;
     }
 
     /** Removes rails, train and signs. Station blocks stay in the world. */
@@ -228,7 +300,7 @@ public final class Ride {
 
     static void load(MinecraftServer server) {
         Ride ride = new Ride();
-        ride.file = server.getWorldPath(LevelResource.ROOT).resolve("coaster-v2.properties");
+        ride.file = server.getWorldPath(LevelResource.ROOT).resolve("coaster-v3.properties");
         current = ride;
         if (!Files.exists(ride.file)) return;
         Properties p = new Properties();

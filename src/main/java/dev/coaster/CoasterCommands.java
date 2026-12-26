@@ -56,8 +56,6 @@ final class CoasterCommands {
             r.remove(c.getSource().getServer());
             return null;
         }));
-        root.then(action("scan", Role.SETUP, (c, p, r) -> moving(r) ? "הרכבת בנסיעה" : r.scan(c.getSource().getServer(),
-                p.position(), new Vec3(p.getDirection().getStepX(), 0, p.getDirection().getStepZ()))));
         root.then(action("demo", Role.SETUP, (c, p, r) -> {
             if (moving(r)) return "הרכבת בנסיעה";
             Vec3 forward = new Vec3(p.getDirection().getStepX(), 0, p.getDirection().getStepZ());
@@ -168,7 +166,7 @@ final class CoasterCommands {
     private static boolean hasKey(ItemStack stack, Ride ride) {
         if (!stack.is(CoasterMod.KEY.get())) return false;
         CustomData data = stack.get(DataComponents.CUSTOM_DATA);
-        return data != null && data.copyTag().getIntOr("code", 0) == ride.keyCode;
+        return (data == null ? 1 : data.copyTag().getIntOr("code", 0)) == ride.keyCode;
     }
 
     private static int panel(CommandSourceStack source) {

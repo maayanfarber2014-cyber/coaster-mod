@@ -12,11 +12,9 @@ import java.util.List;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
-import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec3;
 
@@ -218,58 +216,44 @@ public final class Ride {
         return null;
     }
 
-    /** Follows the track blocks from the station block near the player, then builds the ride. */
-    String scan(MinecraftServer server, Vec3 player, Vec3 facing) {
-        ServerLevel level = server.overworld();
-        List<BlockPos> stations = find(level, BlockPos.containing(player.x, player.y, player.z), 4, CoasterMod.STATION.get());
-        if (stations.isEmpty()) return "עמוד ליד בלוק התחנה";
-        BlockPos start = stations.get(0);
-        List<BlockPos> route = new ArrayList<>();
-        Set<BlockPos> seen = new HashSet<>();
-        route.add(start);
-        seen.add(start);
-        BlockPos at = start;
-        Vec3 heading = facing;
-        while (route.size() < 2000) {
-            if (route.size() > 8 && at.distSqr(start) <= 3) break;
-            BlockPos best = null;
-            double bestScore = Double.MAX_VALUE;
-            for (BlockPos p : find(level, at, 6, CoasterMod.TRACK.get())) {
-                if (seen.contains(p)) continue;
-                Vec3 step = new Vec3(p.getX() - at.getX(), p.getY() - at.getY(), p.getZ() - at.getZ());
-                double ahead = step.normalize().dot(heading);
-                double score = step.length() - 2 * ahead;
-                if (ahead > -0.3 && score < bestScore) {
-                    best = p;
-                    bestScore = score;
-                }
-            }
-            if (best == null) break;
-            heading = new Vec3(best.getX() - at.getX(), best.getY() - at.getY(), best.getZ() - at.getZ()).normalize();
-            at = best;
-            route.add(at);
-            seen.add(at);
-        }
-        if (route.size() < 8 || at.distSqr(start) > 40) {
-            return "המסלול לא נסגר. הוא נעצר ב: " + at.getX() + " " + at.getY() + " " + at.getZ();
-        }
+    String placeStation(MinecraftServer server, Vec3 point) {
         remove(server);
         points.clear();
-        for (BlockPos p : route) points.add(new Vec3(p.getX() + 0.5, p.getY() + 1.1, p.getZ() + 0.5));
-        return build(server);
+        points.add(point);
+        preview(server);
+        save();
+        return "התחנה הוצבה. עכשיו קח את כלי המסילה ולחץ לכיוון הנסיעה";
     }
 
-    private static List<BlockPos> find(ServerLevel level, BlockPos center, int r, Block block) {
-        List<BlockPos> found = new ArrayList<>();
-        for (int x = -r; x <= r; x++) {
-            for (int y = -r; y <= r; y++) {
-                for (int z = -r; z <= r; z++) {
-                    BlockPos p = center.offset(x, y, z);
-                    if (level.getBlockState(p).is(block)) found.add(p);
-                }
+    String addPoint(MinecraftServer server, Vec3 point, boolean undo) {
+        if (points.isEmpty()) return "קודם הצב תחנה";
+        if (built) return "המסלול כבר בנוי. לעריכה: /coaster clear";
+        if (undo) {
+            if (points.size() > 1) points.remove(points.size() - 1);
+        } else if (points.size() >= 4 && point.distanceTo(points.get(0)) < 3) {
+            String problem = build(server);
+            return problem == null ? "המסלול נסגר והרכבת מוכנה!" : problem;
+        } else if (point.distanceTo(points.get(points.size() - 1)) < 1.5) {
+            return "קרוב מדי לנקודה הקודמת";
+        } else {
+            points.add(point);
+        }
+        preview(server);
+        save();
+        return "נקודות: " + points.size() + " (לסיום לחץ ליד התחנה)";
+    }
+
+    /** Straight red lines between the points while the track is being laid. */
+    private void preview(MinecraftServer server) {
+        World.run(server, "kill @e[tag=coaster_preview]");
+        World.box(server, UUID.randomUUID(), "coaster_preview", points.get(0), 0, 0, "gold_block", -0.4, -0.3, -0.4, 0.8, 0.2, 0.8);
+        for (int i = 1; i < points.size(); i++) {
+            Vec3 from = points.get(i - 1), line = points.get(i).subtract(from), dir = line.normalize();
+            for (double side : new double[] {-0.55, 0.45}) {
+                World.box(server, UUID.randomUUID(), "coaster_preview", from, Track.yaw(dir), Track.pitch(dir),
+                        "red_concrete", side, -0.15, 0, 0.1, 0.12, line.length());
             }
         }
-        return found;
     }
 
     /** Removes rails, train and signs. Station blocks stay in the world. */

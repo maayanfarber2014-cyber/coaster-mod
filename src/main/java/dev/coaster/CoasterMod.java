@@ -1,11 +1,10 @@
 package dev.coaster;
 
-import net.minecraft.world.item.BlockItem;
-import net.minecraft.world.item.CreativeModeTabs;
-import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.Item;
-import net.minecraftforge.event.BuildCreativeModeTabContentsEvent;
+import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.server.ServerStartedEvent;
@@ -21,35 +20,30 @@ public final class CoasterMod {
     public static final String ID = "coaster";
 
     private static final DeferredRegister<Item> ITEMS = DeferredRegister.create(ForgeRegistries.ITEMS, ID);
+    private static final DeferredRegister<CreativeModeTab> TABS = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, ID);
+
     public static final RegistryObject<Item> KEY = ITEMS.register("key",
             () -> new Item(new Item.Properties().setId(ITEMS.key("key")).stacksTo(1)));
+    public static final RegistryObject<Item> ICON = ITEMS.register("icon",
+            () -> new Item(new Item.Properties().setId(ITEMS.key("icon"))));
+    public static final RegistryObject<Item> STATION = ITEMS.register("station",
+            () -> new BuilderItem(new Item.Properties().setId(ITEMS.key("station")).stacksTo(1), true));
+    public static final RegistryObject<Item> TRACK = ITEMS.register("track",
+            () -> new BuilderItem(new Item.Properties().setId(ITEMS.key("track")).stacksTo(1), false));
 
-    private static final DeferredRegister<Block> BLOCKS = DeferredRegister.create(ForgeRegistries.BLOCKS, ID);
-    public static final RegistryObject<Block> TRACK = block("track");
-    public static final RegistryObject<Block> STATION = block("station");
-    private static final RegistryObject<Item> TRACK_ITEM = blockItem("track", TRACK);
-    private static final RegistryObject<Item> STATION_ITEM = blockItem("station", STATION);
-
-    private static RegistryObject<Block> block(String name) {
-        return BLOCKS.register(name, () -> new Block(BlockBehaviour.Properties.of().setId(BLOCKS.key(name)).strength(0.5f)));
-    }
-
-    private static RegistryObject<Item> blockItem(String name, RegistryObject<Block> block) {
-        return ITEMS.register(name, () -> new BlockItem(block.get(),
-                new Item.Properties().setId(ITEMS.key(name)).useBlockDescriptionPrefix()));
-    }
+    public static final RegistryObject<CreativeModeTab> TAB = TABS.register("main", () -> CreativeModeTab.builder()
+            .title(Component.translatable("itemGroup.coaster"))
+            .icon(() -> new ItemStack(ICON.get()))
+            .displayItems((parameters, output) -> {
+                output.accept(STATION.get());
+                output.accept(TRACK.get());
+                output.accept(KEY.get());
+            })
+            .build());
 
     public CoasterMod(FMLJavaModLoadingContext context) {
-        BLOCKS.register(context.getModBusGroup());
         ITEMS.register(context.getModBusGroup());
-
-        BuildCreativeModeTabContentsEvent.BUS.addListener(event -> {
-            if (event.getTabKey() == CreativeModeTabs.TOOLS_AND_UTILITIES) {
-                event.accept(KEY);
-                event.accept(TRACK_ITEM);
-                event.accept(STATION_ITEM);
-            }
-        });
+        TABS.register(context.getModBusGroup());
         RegisterCommandsEvent.BUS.addListener(event -> CoasterCommands.register(event.getDispatcher()));
         ServerStartedEvent.BUS.addListener(event -> Ride.load(event.getServer()));
         ServerStoppingEvent.BUS.addListener(event -> Ride.unload());

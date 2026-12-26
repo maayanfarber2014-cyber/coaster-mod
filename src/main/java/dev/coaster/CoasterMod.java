@@ -47,6 +47,9 @@ public final class CoasterMod {
         RegisterCommandsEvent.BUS.addListener(event -> CoasterCommands.register(event.getDispatcher()));
         ServerStartedEvent.BUS.addListener(event -> Ride.load(event.getServer()));
         ServerStoppingEvent.BUS.addListener(event -> Ride.unload());
-        TickEvent.ServerTickEvent.Post.BUS.addListener(event -> Ride.tick(event.server()));
+        TickEvent.ServerTickEvent.Post.BUS.addListener(event -> {
+            Ride.tick(event.server());
+            Keys.tick(event.server());
+        });
     }
 }

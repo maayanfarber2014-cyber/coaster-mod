@@ -143,7 +143,7 @@ final class CoasterCommands {
         ServerPlayer player = source.getPlayerOrException();
         Ride ride = Ride.current;
         boolean gameMaster = Commands.hasPermission(Commands.LEVEL_GAMEMASTERS).test(source);
-        if (ride.owner == null && gameMaster) ride.owner = player.getUUID();
+        if (role == Role.SETUP && ride.owner == null && gameMaster) ride.owner = player.getUUID();
         boolean isOwner = player.getUUID().equals(ride.owner);
         String problem = null;
         if (role == Role.SETUP && !(isOwner && gameMaster)) problem = "רק בעל המתקן";

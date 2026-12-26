@@ -39,23 +39,18 @@ final class CoasterCommands {
         }));
         root.then(action("point", Role.SETUP, (c, p, r) -> {
             if (r.points.isEmpty()) return "קודם station";
-            if (r.built) return "קודם clear";
+            if (r.built) return "קודם edit";
             r.points.add(p.position());
             r.save();
             return null;
         }));
         root.then(action("undo", Role.SETUP, (c, p, r) -> {
-            if (r.built || r.points.size() < 2) return "אין מה לבטל (אחרי build צריך clear)";
+            if (r.built || r.points.size() < 2) return "אין מה לבטל (אחרי build צריך edit)";
             r.points.remove(r.points.size() - 1);
-            r.save();
-            return null;
+            return r.edit(c.getSource().getServer());
         }));
         root.then(action("build", Role.SETUP, (c, p, r) -> moving(r) ? "הרכבת בנסיעה" : r.build(c.getSource().getServer())));
-        root.then(action("clear", Role.SETUP, (c, p, r) -> {
-            if (moving(r)) return "הרכבת בנסיעה";
-            r.remove(c.getSource().getServer());
-            return null;
-        }));
+        root.then(action("edit", Role.SETUP, (c, p, r) -> moving(r) ? "הרכבת בנסיעה" : r.edit(c.getSource().getServer())));
         root.then(action("demo", Role.SETUP, (c, p, r) -> {
             if (moving(r)) return "הרכבת בנסיעה";
             Vec3 forward = new Vec3(p.getDirection().getStepX(), 0, p.getDirection().getStepZ());
@@ -63,7 +58,7 @@ final class CoasterCommands {
             return r.build(c.getSource().getServer());
         }));
         root.then(number("cars", 1, 16, Role.SETUP, (c, p, r) -> {
-            if (r.built) return "קודם clear";
+            if (r.built) return "קודם edit";
             r.cars = IntegerArgumentType.getInteger(c, "n");
             r.save();
             return null;

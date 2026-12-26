@@ -227,7 +227,7 @@ public final class Ride {
 
     String addPoint(MinecraftServer server, Vec3 point, boolean undo) {
         if (points.isEmpty()) return "קודם הצב תחנה";
-        if (built) return "המסלול כבר בנוי. לעריכה: /coaster clear";
+        if (built) return "המסלול כבר בנוי. לעריכה: /coaster edit";
         if (undo) {
             if (points.size() > 1) points.remove(points.size() - 1);
         } else if (points.size() >= 4 && point.distanceTo(points.get(0)) < 3) {
@@ -241,6 +241,14 @@ public final class Ride {
         preview(server);
         save();
         return "נקודות: " + points.size() + " (לסיום לחץ ליד התחנה)";
+    }
+
+    /** Takes the train and rails away but keeps the points, so the track can be changed. */
+    String edit(MinecraftServer server) {
+        if (points.isEmpty()) return "אין מסלול לעריכה";
+        remove(server);
+        preview(server);
+        return null;
     }
 
     /** Straight red lines between the points while the track is being laid. */

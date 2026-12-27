@@ -22,6 +22,9 @@ final class KeyItem extends Item {
         if (level.isClientSide() && hand == InteractionHand.MAIN_HAND && user.getVehicle() instanceof AbstractMinecart) {
             ScreenOpener.open(new KeyScreen());
         }
+        if (user instanceof ServerPlayer player && user.getVehicle() != null) {
+            Controls.choose(player, Ride.byEntity(user.getVehicle()));
+        }
         return InteractionResult.SUCCESS;
     }
 

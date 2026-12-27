@@ -31,6 +31,19 @@ public final class CoasterMod {
     public static final RegistryObject<Item> TRACK = ITEMS.register("track",
             () -> new BuilderItem(new Item.Properties().setId(ITEMS.key("track")).stacksTo(1), false));
 
+    public static final RegistryObject<Item> ATTRACTION = ITEMS.register("attraction",
+            () -> new ParkItem(new Item.Properties().setId(ITEMS.key("attraction")).stacksTo(1)));
+    public static final RegistryObject<Item> RAVKAV = ITEMS.register("ravkav",
+            () -> new CardItem(new Item.Properties().setId(ITEMS.key("ravkav")).stacksTo(1)));
+
+    public static final RegistryObject<Item> SWITCH = ITEMS.register("switch",
+            () -> new Tools(new Item.Properties().setId(ITEMS.key("switch")).stacksTo(1), false));
+    public static final RegistryObject<Item> CAR = ITEMS.register("car",
+            () -> new Tools(new Item.Properties().setId(ITEMS.key("car")).stacksTo(1), true));
+
+    public static final RegistryObject<Item> LOOP = ITEMS.register("loop",
+            () -> new LoopItem(new Item.Properties().setId(ITEMS.key("loop")).stacksTo(1)));
+
     public static final RegistryObject<CreativeModeTab> TAB = TABS.register("main", () -> CreativeModeTab.builder()
             .title(Component.translatable("itemGroup.coaster"))
             .icon(() -> new ItemStack(ICON.get()))
@@ -38,18 +51,31 @@ public final class CoasterMod {
                 output.accept(STATION.get());
                 output.accept(TRACK.get());
                 output.accept(KEY.get());
+                output.accept(ATTRACTION.get());
+                output.accept(RAVKAV.get());
+                output.accept(SWITCH.get());
+                output.accept(LOOP.get());
+                output.accept(CAR.get());
             })
             .build());
 
     public CoasterMod(FMLJavaModLoadingContext context) {
         ITEMS.register(context.getModBusGroup());
         TABS.register(context.getModBusGroup());
+        Controls.register();
         RegisterCommandsEvent.BUS.addListener(event -> CoasterCommands.register(event.getDispatcher()));
-        ServerStartedEvent.BUS.addListener(event -> Ride.load(event.getServer()));
+        ServerStartedEvent.BUS.addListener(event -> {
+            Ride.load(event.getServer());
+            Park.load(event.getServer());
+            Money.load(event.getServer());
+        });
         ServerStoppingEvent.BUS.addListener(event -> Ride.unload());
         TickEvent.ServerTickEvent.Post.BUS.addListener(event -> {
             Ride.tick(event.server());
             Keys.tick(event.server());
+            Park.tick(event.server());
+            Cars.tick(event.server());
+            if (event.server().getTickCount() % 100 == 0) event.server().getPlayerList().getPlayers().forEach(Money::gift);
         });
     }
 }

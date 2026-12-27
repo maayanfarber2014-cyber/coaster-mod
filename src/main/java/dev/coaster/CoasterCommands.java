@@ -29,6 +29,7 @@ final class CoasterCommands {
     static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         LiteralArgumentBuilder<CommandSourceStack> root = Commands.literal("coaster");
 
+        root.then(action("switch", Role.OPERATOR, (c, p, r) -> r.toggleSwitch()));
         root.then(action("edit", Role.SETUP, (c, p, r) -> moving(r) ? "הרכבת בנסיעה" : r.edit(c.getSource().getServer())));
         root.then(number("cars", 1, 16, Role.SETUP, (c, p, r) -> {
             if (r.built) return "קודם ערוך את המסלול";

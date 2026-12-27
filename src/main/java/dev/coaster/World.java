@@ -38,18 +38,15 @@ final class World {
                 + " {Tags:[\"coaster\",\"coaster_station\",\"coaster_r" + ride + "\"],billboard:\"center\",text:\"" + text + "\"}");
     }
 
-    static void rails(MinecraftServer server, Track track) {
+    static void rails(MinecraftServer server, Track track, Track skip) {
         int n = (int) track.length;
         double piece = track.length / n;
         for (int i = 0; i < n; i++) {
             double d = i * piece;
             Vec3 p = track.at(d), dir = track.direction(d);
             float yaw = Track.yaw(dir), pitch = Track.pitch(dir);
+            if (skip != null && near(skip, p)) continue;
             run(server, "forceload add " + (int) Math.floor(p.x) + " " + (int) Math.floor(p.z));
-            if (track.lift(d)) { // the chain between the rails
-                box(server, UUID.randomUUID(), "coaster_rail", p, yaw, pitch, "iron_chain\",Properties:{axis:\"z",
-                        -0.5, -0.72, -0.5, 1, 1, 1);
-            }
             // neon rails: purple with white marks on one side, light blue on the other
             box(server, UUID.randomUUID(), "coaster_rail", p, yaw, pitch,
                     i % 6 == 5 ? "white_concrete" : "purple_concrete", -0.62, -0.18, -0.6, 0.18, 0.18, 1.2);
@@ -71,28 +68,49 @@ final class World {
         }
     }
 
-    /** Platform, fences, lights, operator booth and signs beside the start of the track. */
-    static void station(MinecraftServer server, Track track) {
-        Vec3 s = track.at(0), f = track.direction(0);
-        Vec3 forward = Math.abs(f.x) > Math.abs(f.z) ? new Vec3(Math.signum(f.x), 0, 0) : new Vec3(0, 0, Math.signum(f.z));
-        Vec3 side = new Vec3(-forward.z, 0, forward.x);
-        for (int i = -10; i <= 6; i++) {
-            for (int w = -4; w <= 4; w++) {
-                if (Math.abs(w) < 2) continue;
-                Vec3 p = s.add(forward.scale(i)).add(side.scale(w));
-                run(server, "setblock " + block(p.add(0, -1, 0)) + " smooth_quartz");
-                if (Math.abs(w) == 4) {
-                    run(server, "setblock " + block(p) + (i % 5 == 0 ? " sea_lantern" : " iron_bars"));
-                }
+    private static boolean near(Track track, Vec3 p) {
+        for (double d = 0; d < track.length; d += 0.5) {
+            if (track.at(d).distanceTo(p) < 1) return true;
+        }
+        return false;
+    }
+
+    static void road(MinecraftServer server, Track track) {
+        for (int i = 0; i < (int) track.length; i++) {
+            Vec3 p = track.at(i), dir = track.direction(i);
+            run(server, "forceload add " + (int) Math.floor(p.x) + " " + (int) Math.floor(p.z));
+            box(server, UUID.randomUUID(), "coaster_rail", p, Track.yaw(dir), Track.pitch(dir), "black_concrete", -1.4, -0.35, 0, 2.8, 0.1, 1.1);
+            if (i % 3 == 0) box(server, UUID.randomUUID(), "coaster_rail", p, Track.yaw(dir), Track.pitch(dir), "yellow_concrete", -0.08, -0.24, 0, 0.16, 0.02, 0.9);
+        }
+    }
+
+    /** Rope and pylons of a cable car. */
+    static void rope(MinecraftServer server, Track track) {
+        for (int i = 0; i < (int) track.length; i++) {
+            Vec3 p = track.at(i), dir = track.direction(i);
+            run(server, "forceload add " + (int) Math.floor(p.x) + " " + (int) Math.floor(p.z));
+            box(server, UUID.randomUUID(), "coaster_rail", p, Track.yaw(dir), Track.pitch(dir), "black_concrete", -0.05, -0.05, 0, 0.1, 0.1, 1.05);
+            if (i % 20 == 10) {
+                box(server, UUID.randomUUID(), "coaster_support", p, 0, 0, "light_gray_concrete", 1.5, -14, -0.2, 0.4, 14.4, 0.4);
+                box(server, UUID.randomUUID(), "coaster_support", p, 0, 0, "light_gray_concrete", 0, 0.1, -0.2, 1.9, 0.3, 0.4);
             }
         }
-        text(server, s.add(0, 4, 0), "🎢 רכבת ההרים");
-        text(server, s.add(forward.scale(-9)).add(side.scale(3)).add(0, 1.5, 0), "כניסה לתור");
-        text(server, s.add(forward.scale(-3)).add(side.scale(2.5)).add(0, 1.5, 0), "עלייה לרכבת");
-        text(server, s.add(forward.scale(-3)).add(side.scale(-2.5)).add(0, 1.5, 0), "ירידה ויציאה");
-        text(server, s.add(forward.scale(5)).add(side.scale(3)).add(0, 1.5, 0), "תא מפעיל");
-        Vec3 booth = s.add(forward.scale(5)).add(side.scale(3));
-        run(server, "setblock " + block(booth) + " lectern");
+    }
+
+    /** A platform on the right-hand side of the track, where the doors open. */
+    static void station(MinecraftServer server, Track track, double at, Kind kind) {
+        Vec3 s = track.at(at).add(0, -kind.drop(), 0), f = track.direction(at);
+        Vec3 forward = Math.abs(f.x) > Math.abs(f.z) ? new Vec3(Math.signum(f.x), 0, 0) : new Vec3(0, 0, Math.signum(f.z));
+        Vec3 side = new Vec3(-forward.z, 0, forward.x);
+        for (int i = -12; i <= 4; i++) {
+            for (int w = 2; w <= 4; w++) {
+                Vec3 p = s.add(forward.scale(i)).add(side.scale(w));
+                run(server, "setblock " + block(p.add(0, -1, 0)) + " smooth_quartz");
+                if (w == 4) run(server, "setblock " + block(p) + (i % 5 == 0 ? " sea_lantern" : " iron_bars"));
+            }
+        }
+        text(server, s.add(side.scale(3)).add(0, 3, 0), kind.title + (kind.transit ? " - " + Money.FARE + " ₪ ברב-קו" : " - " + Money.RIDE_PRICE + " ₪"));
+        run(server, "setblock " + block(s.add(forward.scale(3)).add(side.scale(3))) + " lectern");
     }
 
     private static String block(Vec3 p) {

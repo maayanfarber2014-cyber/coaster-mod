@@ -7,7 +7,7 @@ version = '0.1.0'
 group = 'dev.coaster'
 def mcVersion = findProperty('mc_version') ?: '26.1.2'
 def forgeVersion = findProperty('forge_version') ?: '64.1.0'
-base.archivesName = "coaster-mc${mcVersion}"
+base.archivesName = "megamotion-mc${mcVersion}"
 java.toolchain.languageVersion = JavaLanguageVersion.of(25)
 
 minecraft {

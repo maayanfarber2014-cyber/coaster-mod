@@ -7,6 +7,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
+import net.minecraft.core.BlockPos;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Properties;
@@ -23,15 +27,28 @@ import net.minecraft.world.phys.Vec3;
 public final class Ride {
     public enum State { READY, RUNNING, FINISHING, STOPPED, EMERGENCY, MAINTENANCE }
 
-    private static final double SPACING = 2.3, LIFT_SPEED = 0.15, MAX_SPEED = 1.5,
-            MIN_SPEED = 0.3, CRUISE_SPEED = 0.4, GRAVITY = 0.02;
-    private static final int PARTS = 12; // seat + 11 decorations
+    private static final double SPACING = 2.3, LIFT_SPEED = 0.15, MAX_SPEED = 1.9,
+            MIN_SPEED = 0.3, CRUISE_SPEED = 0.4, GRAVITY = 0.03;
+    private static final double LINK = 0.8;
+    private static final int DWELL = 160; // ticks a train waits with open doors
 
     /** Every coaster in the world; building a new one never touches the others. */
     static final List<Ride> ALL = new ArrayList<>();
     private static Path folder;
 
     int id;
+    Kind kind = Kind.COASTER;
+    final List<Vec3> stops = new ArrayList<>();          // extra stations of a transit line
+    private final List<Double> stopAt = new ArrayList<>();
+    private int parts = 12, dwell, nextStop;
+    private UUID driver;
+    final List<Vec3> branch = new ArrayList<>(); // the second route of a switch
+    private int from = -1, to = -1;              // main points where it leaves and rejoins
+    private Track main;
+    private final List<String> switches = new ArrayList<>(); // "from#to#x,y,z;x,y,z"
+    private final List<Track> alts = new ArrayList<>();
+    private int route, wanted; // 0 is the main line
+    private String driverText = "";
 
     State state = State.READY;
     String fault = "";
@@ -45,6 +62,9 @@ public final class Ride {
 
     private final List<UUID> train = new ArrayList<>(); // PARTS ids per car
     private Path file;
+    private final List<UUID> chain = new ArrayList<>();      // moving chain links
+    private final List<Double> chainAt = new ArrayList<>();  // where each link starts
+    static final Map<UUID, Ride> SELECTED = new HashMap<>(); // the ride each player last clicked
     private int ticks;
 
     static void tick(MinecraftServer server) {
@@ -75,6 +95,48 @@ public final class Ride {
         return best;
     }
 
+    static Ride byEntity(Entity entity) {
+        for (Ride r : ALL) {
+            if (r.train.contains(entity.getUUID())) return r;
+        }
+        return null;
+    }
+
+    boolean allows(UUID player) {
+        return player.equals(owner) || operators.contains(player);
+    }
+
+    /** The player's built ride that has a track point closest to here. */
+    static Ride nearestTrack(UUID owner, Vec3 point) {
+        Ride best = null;
+        double nearest = 40;
+        for (Ride r : ALL) {
+            if (!r.built || !owner.equals(r.owner)) continue;
+            for (Vec3 p : r.points) {
+                if (p.distanceTo(point) < nearest) {
+                    nearest = p.distanceTo(point);
+                    best = r;
+                }
+            }
+        }
+        return best;
+    }
+
+    /** Adds a ready vertical loop to the end of an unfinished coaster. */
+    String addLoop(MinecraftServer server) {
+        if (kind.transit) return "לולאה מתאימה רק לרכבת הרים";
+        if (points.size() < 2) return "קודם הנח תחנה ולפחות נקודה אחת";
+        Vec3 last = points.get(points.size() - 1), step = last.subtract(points.get(points.size() - 2));
+        Vec3 f = new Vec3(step.x, 0, step.z).normalize(), side = new Vec3(-f.z, 0, f.x);
+        double[][] shape = { // forward, side, up
+            {4, 0, 0.3}, {11, 0.5, 3}, {12, 1, 9}, {8, 1.5, 12}, {4, 2, 9}, {5, 2.5, 3}, {12, 3, 0.3}, {18, 3, 0}
+        };
+        for (double[] p : shape) points.add(last.add(f.scale(p[0])).add(side.scale(p[1])).add(0, p[2], 0));
+        preview(server);
+        save();
+        return "נוספה לולאה. המשך להניח מסילה";
+    }
+
     static Ride nearest(Vec3 point) {
         Ride best = null;
         for (Ride r : ALL) {
@@ -85,6 +147,8 @@ public final class Ride {
 
     /** The ride the player is sitting in, otherwise the one with the closest station. */
     static Ride of(ServerPlayer player) {
+        Ride clicked = SELECTED.get(player.getUUID());
+        if (clicked != null && ALL.contains(clicked)) return clicked;
         Entity vehicle = player.getVehicle();
         if (vehicle != null) {
             for (Ride r : ALL) {
@@ -102,8 +166,139 @@ public final class Ride {
         if (ticks < 100) return;
         if (missing(level) && state != State.EMERGENCY) emergency("חלק מהרכבת חסר");
 
-        if (state == State.RUNNING || state == State.FINISHING) drive(server);
+        if (kind.transit) {
+            if (state == State.READY || state == State.RUNNING) line(server);
+        } else if (state == State.RUNNING || state == State.FINISHING) drive(server);
         place(level);
+        moveChain(level);
+    }
+
+    /** The links crawl up the hill at the speed the train is pulled. */
+    private void moveChain(ServerLevel level) {
+        double offset = (ticks * LIFT_SPEED) % LINK;
+        for (int i = 0; i < chain.size(); i++) {
+            Entity link = level.getEntity(chain.get(i));
+            if (link == null) continue;
+            Vec3 p = track.at(chainAt.get(i) + offset);
+            link.setPos(p.x, p.y, p.z);
+        }
+    }
+
+    /** A transit line drives itself: slows into each station, opens the doors, moves on. */
+    /** Lays the second route: start on a track point, click freely, end on a later track point. */
+    String addSwitch(MinecraftServer server, Vec3 point) {
+        if (!built || kind == Kind.CABLE) return kind == Kind.CABLE ? "לרכבל אין מסילה מתפצלת" : "קודם בנה מסילה";
+        int near = -1;
+        for (int i = 0; i < points.size(); i++) {
+            if (points.get(i).distanceTo(point) < 3) near = i;
+        }
+        if (from < 0) {
+            if (near < 0) return "התחל את המסוט ליד נקודה של המסילה";
+            from = near;
+            return "המסוט התחיל. לחץ על נקודות, וסיים ליד נקודה מאוחרת יותר במסילה";
+        }
+        int end = near == 0 ? points.size() : near;
+        if (near >= 0 && end > from && !branch.isEmpty()) {
+            to = end;
+            switches.add(from + "#" + to + "#" + String.join(";", branch.stream().map(v -> v.x + "," + v.y + "," + v.z).toList()));
+            Track alt = makeAlt(switches.get(switches.size() - 1));
+            alts.add(alt);
+            World.ride = id;
+            World.rails(server, alt, main);
+            branch.clear();
+            from = to = -1;
+            save();
+            return "מסוט " + alts.size() + " מוכן. להחלפה: מקש W בלוח הבקרה";
+        }
+        if (near >= 0) return "סיים ליד נקודה מאוחרת יותר";
+        branch.add(point);
+        return "נקודת מסוט " + branch.size();
+    }
+
+    private Track makeAlt(String data) {
+        String[] parts = data.split("#");
+        List<Vec3> line = new ArrayList<>(points.subList(0, Integer.parseInt(parts[0]) + 1));
+        for (String s : parts[2].split(";")) {
+            String[] a = s.split(",");
+            line.add(new Vec3(Double.parseDouble(a[0]), Double.parseDouble(a[1]), Double.parseDouble(a[2])));
+        }
+        line.addAll(points.subList(Integer.parseInt(parts[1]), points.size()));
+        return new Track(line);
+    }
+
+    /** Cycles main line, switch 1, switch 2 and so on. */
+    String toggleSwitch() {
+        if (alts.isEmpty()) return "אין מסוט במסילה הזאת";
+        wanted = (wanted + 1) % (alts.size() + 1);
+        return null;
+    }
+
+    /** The points only move while the train is at the first station, where all routes meet. */
+    private void applySwitch() {
+        if (route == wanted || wanted > alts.size()) return;
+        route = wanted;
+        track = route == 0 ? main : alts.get(route - 1);
+        findStops();
+    }
+
+    private void findStops() {
+        stopAt.clear();
+        for (Vec3 stop : stops) {
+            double best = 0;
+            for (double d = 0; d < track.length; d += 0.5) {
+                if (track.at(d).distanceTo(stop) < track.at(best).distanceTo(stop)) best = d;
+            }
+            stopAt.add(best);
+        }
+        stopAt.add(0.0);
+        Collections.sort(stopAt);
+        nextStop = stopAt.size() > 1 ? 1 : 0;
+    }
+
+    private void announce(MinecraftServer server, String text) {
+        if (driver == null || text.equals(driverText)) return;
+        driverText = text;
+        World.run(server, "data merge entity " + driver + " {CustomName:\"נהג: " + text + "\",CustomNameVisible:1b}");
+    }
+
+    private void line(MinecraftServer server) {
+        state = State.RUNNING;
+        if (dwell > 0) {
+            dwell--;
+            return;
+        }
+        Vec3 here = track.at(distance);
+        ServerLevel level = server.overworld();
+        double wanted = !level.canSeeSky(BlockPos.containing(here.x, here.y + 1, here.z)) && kind != Kind.CABLE ? 0.9
+                : here.y > 100 ? 0.15 : kind == Kind.CABLE ? 0.3 : 0.45;
+        wanted *= kind.pace;
+        double target = stopAt.get(nextStop % stopAt.size());
+        double left = ((target - distance) % track.length + track.length) % track.length;
+        if (left < 0.001) left = track.length;
+        String mode = wanted > 0.6 ? "מהירות מלאה" : wanted < 0.25 ? "לאט, זהירות" : "מהירות בינונית";
+        Vec3 ahead = track.at(distance + 5);
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (player.getVehicle() == null && player.position().distanceTo(ahead) < 1.5) {
+                speed = 0;
+                if (ticks % 30 == 0) World.run(server, "playsound minecraft:block.note_block.bass master @a " + World.pos(ahead) + " 2 0.6");
+                announce(server, "עוצר! מישהו על המסילה");
+                return;
+            }
+        }
+        announce(server, mode);
+        speed = Math.min(wanted, speed + 0.01);
+        speed = Math.min(speed, Math.max(0.04, left * 0.035));
+        if (left <= speed) {
+            distance = target;
+            speed = 0;
+            dwell = DWELL;
+            announce(server, "תחנה, הדלתות נפתחות");
+            if (target == 0) applySwitch();
+            nextStop = (nextStop + 1) % stopAt.size();
+            World.run(server, "playsound minecraft:block.note_block.chime master @a " + World.pos(here) + " 2 1");
+        } else {
+            distance = (distance + speed) % track.length;
+        }
     }
 
     private void drive(MinecraftServer server) {
@@ -121,14 +316,16 @@ public final class Ride {
             speed = Math.min(MAX_SPEED, speed);
         }
 
+        speed = Math.min(speed, MAX_SPEED);
         double remaining = targetLaps * track.length - (doneLaps * track.length + distance);
         state = doneLaps == targetLaps - 1 ? State.FINISHING : State.RUNNING;
         if (remaining < 15) speed = Math.min(speed, Math.max(0.05, remaining * 0.04));
 
-        distance += Math.min(speed, remaining);
+        distance += Math.min(speed * kind.pace, remaining);
         if (distance >= track.length - 0.001) { // the lead car crossed the counting point
             distance = Math.max(0, distance - track.length);
             doneLaps++;
+            applySwitch();
             if (doneLaps >= targetLaps) {
                 distance = 0;
                 speed = 0;
@@ -158,21 +355,43 @@ public final class Ride {
     }
 
     private void place(ServerLevel level) {
+        double gap = kind.transit ? 3.4 : SPACING;
+        // doors: 0 closed, 1 fully open
+        double open = dwell == 0 ? 0 : Math.max(0, Math.min(1, Math.min(DWELL - dwell - 10, dwell - 10) / 30.0));
         for (int i = 0; i < train.size(); i++) {
             Entity part = level.getEntity(train.get(i));
             if (part == null) continue;
-            double d = distance - (i / PARTS) * SPACING;
-            Vec3 p = track.at(d), dir = track.direction(d);
+            double d = distance - (i / parts) * gap;
+            int slot = i % parts;
+            Vec3 p = track.at(d).add(0, -kind.drop(), 0), dir = track.direction(d);
+            float yaw = Track.yaw(dir);
+            if (kind == Kind.SPINNING) yaw += (ticks * 6 + i / parts * 60) % 360;
+            if (kind.transit && slot >= 1 && slot <= 8) { // door leaves come first after the seat
+                int leaf = slot - 1;
+                double side = leaf < 4 ? 1 : -1, entrance = leaf % 4 < 2 ? 0.85 : -0.85, half = leaf % 2 == 0 ? 1 : -1;
+                double a = side > 0 ? open : 0; // only the platform side opens
+                double out = 0.92 - 0.12 * Math.min(1, a * 4);
+                double slide = Math.max(0, a * 4 - 1) / 3 * 0.45;
+                Vec3 right = new Vec3(-dir.z, 0, dir.x).normalize();
+                p = p.add(dir.scale(entrance + half * (0.22 + slide))).add(right.scale(side * out));
+            }
             part.setDeltaMovement(Vec3.ZERO);
             part.setPos(p.x, p.y, p.z);
-            part.setYRot(Track.yaw(dir));
+            part.setYRot(yaw);
             part.setXRot(Track.pitch(dir));
+        }
+        Entity npc = driver == null ? null : level.getEntity(driver);
+        if (npc != null) {
+            Vec3 p = track.at(distance + 1.1);
+            npc.setDeltaMovement(Vec3.ZERO);
+            npc.setPos(p.x, p.y + 0.15 - kind.drop(), p.z);
+            npc.setYRot(Track.yaw(track.direction(distance)));
         }
     }
 
     int riders(ServerLevel level) {
         int total = 0;
-        for (int i = 0; i < train.size(); i += PARTS) {
+        for (int i = 0; i < train.size(); i += parts) {
             Entity seat = level.getEntity(train.get(i));
             if (seat != null) total += seat.getPassengers().size();
         }
@@ -234,41 +453,53 @@ public final class Ride {
         if (points.size() < 4) return "צריך לפחות 4 נקודות";
         remove(server);
         track = new Track(points);
-        if (track.length < cars * SPACING + 20) return "המסלול קצר מדי";
+        if (track.length < cars * (kind.transit ? 3.4 : SPACING) + 20) return "המסלול קצר מדי";
         World.ride = id;
-        World.rails(server, track);
-        World.station(server, track);
+        double gap = kind.transit ? 3.4 : SPACING;
+        if (kind == Kind.CABLE) World.rope(server, track);
+        else if (kind == Kind.BUS) World.road(server, track);
+        else World.rails(server, track, null);
+        main = track;
+        switches.clear();
+        alts.clear();
+        branch.clear();
+        from = to = -1;
+        route = wanted = 0;
+        findStops();
+        for (double d : stopAt) World.station(server, track, d, kind);
+        dwell = 0;
         for (int car = 0; car < cars; car++) {
-            double d = -car * SPACING;
-            Vec3 p = track.at(d), dir = track.direction(d);
+            double d = -car * gap;
+            Vec3 p = track.at(d).add(0, -kind.drop(), 0), dir = track.direction(d);
             float yaw = Track.yaw(dir), pitch = Track.pitch(dir);
             UUID seat = UUID.randomUUID();
             World.run(server, "summon minecraft:minecart " + World.pos(p) + " {" + World.uuid(seat)
                     + ",Tags:[\"coaster\",\"coaster_train\",\"coaster_r" + id + "\"],NoGravity:1b,Invulnerable:1b}");
             train.add(seat);
-            String c = car % 2 == 0 ? "purple_concrete" : "blue_concrete";
-            String trim = car % 2 == 0 ? "magenta_concrete" : "light_blue_concrete";
-            // block, x, y, z, width, height, length (relative to the seat, +z is forward)
-            Object[][] shape = {
-                {"black_concrete", -0.75, -0.2, -0.95, 1.5, 0.3, 1.9},    // chassis and wheels
-                {c, -0.82, 0.1, -0.95, 0.22, 0.65, 1.9},                  // side
-                {c, 0.6, 0.1, -0.95, 0.22, 0.65, 1.9},                    // side
-                {trim, -0.84, 0.08, -0.96, 1.68, 0.1, 1.92},              // bright trim
-                {c, -0.6, 0.15, -1.0, 1.2, 0.75, 0.25},                   // back
-                {"black_concrete", -0.52, 0.9, -1.0, 0.42, 0.35, 0.22},   // headrest
-                {"black_concrete", 0.1, 0.9, -1.0, 0.42, 0.35, 0.22},     // headrest
-                car == 0 ? new Object[] {c, -0.75, 0.15, 0.9, 1.5, 0.5, 0.75} : new Object[] {trim, -0.6, 0.55, 0.65, 1.2, 0.15, 0.3},
-                car == 0 ? new Object[] {trim, -0.55, 0.65, 0.9, 1.1, 0.15, 0.45} : new Object[] {"iron_block", -0.1, 0.0, 0.95, 0.2, 0.12, 0.45},
-                // front car: two headlights; other cars: a light strip on each side
-                car == 0 ? new Object[] {"sea_lantern", -0.6, 0.25, 1.64, 0.35, 0.25, 0.06} : new Object[] {trim, -0.86, 0.5, -0.8, 0.08, 0.1, 1.6},
-                car == 0 ? new Object[] {"sea_lantern", 0.25, 0.25, 1.64, 0.35, 0.25, 0.06} : new Object[] {trim, 0.78, 0.5, -0.8, 0.08, 0.1, 1.6}
-            };
-            for (Object[] part : shape) {
-                UUID id = UUID.randomUUID();
-                World.box(server, id, "coaster_train", p, yaw, pitch, (String) part[0], (double) part[1], (double) part[2],
-                        (double) part[3], (double) part[4], (double) part[5], (double) part[6]);
-                train.add(id);
+            int before = train.size() - 1;
+            if (kind.transit) {
+                TrainModel.closed(server, train, kind, car, p, yaw, pitch);
+            } else {
+                TrainModel.open(server, train, car, p, yaw, pitch);
             }
+            parts = train.size() - before;
+        }
+        driver = null;
+        if (kind.transit) {
+            driver = UUID.randomUUID();
+            World.run(server, "summon minecraft:villager " + World.pos(track.at(1.1).add(0, -kind.drop(), 0)) + " {" + World.uuid(driver)
+                    + ",Tags:[\"coaster\",\"coaster_r" + id + "\"],NoAI:1b,NoGravity:1b,Invulnerable:1b,Silent:1b}");
+        }
+        chain.clear();
+        chainAt.clear();
+        for (double d = 0; !kind.transit && d < track.length - LINK; d += LINK) {
+            if (!track.lift(d) || !track.lift(d + LINK)) continue;
+            Vec3 p = track.at(d), dir = track.direction(d);
+            UUID link = UUID.randomUUID();
+            World.box(server, link, "coaster_rail", p, Track.yaw(dir), Track.pitch(dir), "iron_block",
+                    -0.14, -0.2, 0, 0.28, 0.16, 0.45);
+            chain.add(link);
+            chainAt.add(d);
         }
         built = true;
         ticks = 0;
@@ -284,10 +515,11 @@ public final class Ride {
     String placeStation(MinecraftServer server, Vec3 point) {
         remove(server);
         points.clear();
+        stops.clear();
         points.add(point);
         preview(server);
         save();
-        return "התחנה הוצבה. עכשיו קח את כלי המסילה ולחץ לכיוון הנסיעה";
+        return "התחנה של " + kind.title + " הוצבה. עכשיו קח את כלי המסילה ולחץ לכיוון הנסיעה";
     }
 
     String addPoint(MinecraftServer server, Vec3 point, boolean undo) {
@@ -338,6 +570,8 @@ public final class Ride {
     void remove(MinecraftServer server) {
         World.run(server, "kill @e[tag=coaster_r" + id + "]");
         train.clear();
+        chain.clear();
+        chainAt.clear();
         built = false;
         state = State.READY;
         save();
@@ -362,6 +596,7 @@ public final class Ride {
 
     static void load(MinecraftServer server) {
         ALL.clear();
+        SELECTED.clear();
         folder = server.getWorldPath(LevelResource.ROOT).resolve("coaster-rides");
         try {
             Files.createDirectories(folder);
@@ -381,6 +616,17 @@ public final class Ride {
         Properties p = new Properties();
         try (Reader in = Files.newBufferedReader(ride.file, StandardCharsets.UTF_8)) {
             p.load(in);
+            ride.kind = Kind.valueOf(p.getProperty("kind", "COASTER"));
+            ride.parts = Integer.parseInt(p.getProperty("parts", "12"));
+            if (p.containsKey("driver")) ride.driver = UUID.fromString(p.getProperty("driver"));
+            for (String s : p.getProperty("stops", "").split(";")) {
+                if (s.isEmpty()) continue;
+                String[] a = s.split(",");
+                ride.stops.add(new Vec3(Double.parseDouble(a[0]), Double.parseDouble(a[1]), Double.parseDouble(a[2])));
+            }
+            for (String s : p.getProperty("stopAt", "").split(",")) {
+                if (!s.isEmpty()) ride.stopAt.add(Double.parseDouble(s));
+            }
             for (String s : p.getProperty("points", "").split(";")) {
                 if (s.isEmpty()) continue;
                 String[] a = s.split(",");
@@ -388,6 +634,12 @@ public final class Ride {
             }
             for (String s : p.getProperty("train", "").split(",")) {
                 if (!s.isEmpty()) ride.train.add(UUID.fromString(s));
+            }
+            for (String s : p.getProperty("chain", "").split(",")) {
+                if (s.isEmpty()) continue;
+                String[] a = s.split("@");
+                ride.chain.add(UUID.fromString(a[0]));
+                ride.chainAt.add(Double.parseDouble(a[1]));
             }
             for (String s : p.getProperty("operators", "").split(",")) {
                 if (!s.isEmpty()) ride.operators.add(UUID.fromString(s));
@@ -400,7 +652,12 @@ public final class Ride {
             ride.keyCode = Integer.parseInt(p.getProperty("key", "1"));
             ride.distance = Double.parseDouble(p.getProperty("distance", "0"));
             ride.built = Boolean.parseBoolean(p.getProperty("built", "false"));
-            if (ride.built) ride.track = new Track(ride.points);
+            if (ride.built) ride.track = ride.main = new Track(ride.points);
+            for (String s : p.getProperty("switches", "").split("\\|")) {
+                if (s.isEmpty() || !ride.built) continue;
+                ride.switches.add(s);
+                ride.alts.add(ride.makeAlt(s));
+            }
             State saved = State.valueOf(p.getProperty("state", "READY"));
             ride.state = saved == State.RUNNING || saved == State.FINISHING ? State.STOPPED : saved;
         } catch (IOException | RuntimeException e) {
@@ -418,8 +675,17 @@ public final class Ride {
     void save() {
         if (file == null) return;
         Properties p = new Properties();
+        p.setProperty("switches", String.join("|", switches));
+        p.setProperty("kind", kind.name());
+        p.setProperty("parts", Integer.toString(parts));
+        if (driver != null) p.setProperty("driver", driver.toString());
+        p.setProperty("stops", String.join(";", stops.stream().map(v -> v.x + "," + v.y + "," + v.z).toList()));
+        p.setProperty("stopAt", String.join(",", stopAt.stream().map(String::valueOf).toList()));
         p.setProperty("points", String.join(";", points.stream().map(v -> v.x + "," + v.y + "," + v.z).toList()));
         p.setProperty("train", String.join(",", train.stream().map(UUID::toString).toList()));
+        List<String> links = new ArrayList<>();
+        for (int i = 0; i < chain.size(); i++) links.add(chain.get(i) + "@" + chainAt.get(i));
+        p.setProperty("chain", String.join(",", links));
         p.setProperty("operators", String.join(",", operators.stream().map(UUID::toString).toList()));
         if (owner != null) p.setProperty("owner", owner.toString());
         p.setProperty("laps", Integer.toString(targetLaps));

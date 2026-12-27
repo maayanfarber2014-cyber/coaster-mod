@@ -1,5 +1,7 @@
 package dev.coaster;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.UUID;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -14,6 +16,7 @@ import net.minecraft.world.phys.Vec3;
 /** Station and track tools: click point after point and the rail stretches between them. */
 final class BuilderItem extends Item {
     private final boolean station;
+    private static final Map<UUID, Kind> CHOICE = new HashMap<>();
 
     BuilderItem(Item.Properties properties, boolean station) {
         super(properties);
@@ -32,7 +35,15 @@ final class BuilderItem extends Item {
     /** Click in the air (while flying) to put a point where you are, for hills and loops. */
     @Override
     public InteractionResult use(Level level, Player user, InteractionHand hand) {
-        if (user instanceof ServerPlayer player) place(player, player.position());
+        if (user instanceof ServerPlayer player) {
+            if (station && player.isShiftKeyDown()) {
+                Kind kind = Kind.values()[(CHOICE.getOrDefault(player.getUUID(), Kind.COASTER).ordinal() + 1) % Kind.values().length];
+                CHOICE.put(player.getUUID(), kind);
+                say(player, "סוג: " + kind.title);
+            } else {
+                place(player, player.position());
+            }
+        }
         return InteractionResult.SUCCESS;
     }
 
@@ -51,12 +62,19 @@ final class BuilderItem extends Item {
         Ride close = Ride.nearest(point);
         boolean atStation = close != null && point.distanceTo(close.points.get(0)) < 4;
         if (station) {
+            if (player.isShiftKeyDown() && draft != null && draft.kind.transit) {
+                draft.stops.add(point);
+                draft.save();
+                say(player, "נוספה תחנה בדרך. המסלול צריך לעבור כאן");
+                return;
+            }
             if (close != null && close != draft && point.distanceTo(close.points.get(0)) < 8) {
                 say(player, "קרוב מדי לתחנה של רכבת אחרת");
                 return;
             }
             // only a barely started track is replaced; everything else stays
             Ride ride = draft != null && draft.points.size() < 4 ? draft : Ride.create(me);
+            ride.kind = CHOICE.getOrDefault(me, Kind.COASTER);
             say(player, ride.placeStation(server, point));
         } else if (player.isShiftKeyDown() && atStation && close.built && me.equals(close.owner)) {
             boolean moving = close.state == Ride.State.RUNNING || close.state == Ride.State.FINISHING;

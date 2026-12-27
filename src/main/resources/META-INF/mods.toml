@@ -5,7 +5,7 @@ license="All Rights Reserved"
 [[mods]]
 modId="coaster"
 version="0.1.0"
-displayName="לולאת הרכבת"
+displayName="MEGAMOTION"
 logoFile="logo.png"
 description='''Roller coaster control system'''
 

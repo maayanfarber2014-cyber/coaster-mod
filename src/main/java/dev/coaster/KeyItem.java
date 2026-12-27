@@ -30,18 +30,20 @@ final class KeyItem extends Item {
     public InteractionResult interactLivingEntity(ItemStack stack, Player user, LivingEntity target, InteractionHand hand) {
         if (!(target instanceof Player)) return InteractionResult.PASS;
         if (user instanceof ServerPlayer owner && target instanceof ServerPlayer friend) {
-            Ride ride = Ride.current;
             String name = friend.getName().getString();
+            var mine = Ride.ALL.stream().filter(r -> owner.getUUID().equals(r.owner)).toList();
             String text;
-            if (!owner.getUUID().equals(ride.owner)) {
-                text = "רק מי שבנה את הרכבת יכול לתת הרשאות";
-            } else if (ride.operators.remove(friend.getUUID())) {
-                text = "ההרשאה בוטלה: " + name;
+            if (mine.isEmpty()) {
+                text = "רק מי שבנה רכבת יכול לתת הרשאות";
             } else {
-                ride.operators.add(friend.getUUID());
-                text = "ניתנה הרשאה: " + name;
+                boolean allow = mine.stream().anyMatch(r -> !r.operators.contains(friend.getUUID()));
+                for (Ride r : mine) {
+                    if (allow) r.operators.add(friend.getUUID());
+                    else r.operators.remove(friend.getUUID());
+                    r.save();
+                }
+                text = (allow ? "ניתנה הרשאה: " : "ההרשאה בוטלה: ") + name;
             }
-            ride.save();
             owner.sendSystemMessage(Component.literal(text));
         }
         return InteractionResult.SUCCESS;

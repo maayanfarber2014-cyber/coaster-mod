@@ -29,34 +29,7 @@ final class CoasterCommands {
     static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         LiteralArgumentBuilder<CommandSourceStack> root = Commands.literal("coaster");
 
-        root.then(action("station", Role.SETUP, (c, p, r) -> {
-            if (moving(r)) return "הרכבת בנסיעה";
-            r.remove(c.getSource().getServer());
-            r.points.clear();
-            r.points.add(p.position());
-            r.save();
-            return null;
-        }));
-        root.then(action("point", Role.SETUP, (c, p, r) -> {
-            if (r.points.isEmpty()) return "קודם station";
-            if (r.built) return "קודם ערוך את המסלול";
-            r.points.add(p.position());
-            r.save();
-            return null;
-        }));
-        root.then(action("undo", Role.SETUP, (c, p, r) -> {
-            if (r.built || r.points.size() < 2) return "אין מה לבטל (אחרי build צריך edit)";
-            r.points.remove(r.points.size() - 1);
-            return r.edit(c.getSource().getServer());
-        }));
-        root.then(action("build", Role.SETUP, (c, p, r) -> moving(r) ? "הרכבת בנסיעה" : r.build(c.getSource().getServer())));
         root.then(action("edit", Role.SETUP, (c, p, r) -> moving(r) ? "הרכבת בנסיעה" : r.edit(c.getSource().getServer())));
-        root.then(action("demo", Role.SETUP, (c, p, r) -> {
-            if (moving(r)) return "הרכבת בנסיעה";
-            Vec3 forward = new Vec3(p.getDirection().getStepX(), 0, p.getDirection().getStepZ());
-            r.demo(p.position().add(0, 1, 0), forward);
-            return r.build(c.getSource().getServer());
-        }));
         root.then(number("cars", 1, 16, Role.SETUP, (c, p, r) -> {
             if (r.built) return "קודם ערוך את המסלול";
             r.cars = IntegerArgumentType.getInteger(c, "n");
@@ -141,12 +114,14 @@ final class CoasterCommands {
     private static int run(CommandContext<CommandSourceStack> ctx, Role role, Action action) throws CommandSyntaxException {
         CommandSourceStack source = ctx.getSource();
         ServerPlayer player = source.getPlayerOrException();
-        Ride ride = Ride.current;
-        boolean gameMaster = Commands.hasPermission(Commands.LEVEL_GAMEMASTERS).test(source);
-        if (role == Role.SETUP && ride.owner == null && gameMaster) ride.owner = player.getUUID();
+        Ride ride = Ride.of(player);
+        if (ride == null) {
+            source.sendFailure(Component.literal("אין עדיין רכבת"));
+            return 0;
+        }
         boolean isOwner = player.getUUID().equals(ride.owner);
         String problem = null;
-        if (role == Role.SETUP && !(isOwner && gameMaster)) problem = "רק בעל המתקן";
+        if (role == Role.SETUP && !isOwner) problem = "רק בעל המתקן";
         else if (!isOwner && !ride.operators.contains(player.getUUID())) problem = "אין לך הרשאה";
         else if (role == Role.KEY && !hasKey(player.getMainHandItem(), ride)) problem = "צריך להחזיק מפתח תקף (מהלשונית במלאי)";
         if (problem == null) problem = action.run(ctx, player, ride);
@@ -165,7 +140,12 @@ final class CoasterCommands {
     }
 
     private static int panel(CommandSourceStack source) {
-        Ride r = Ride.current;
+        ServerPlayer viewer = source.getPlayer();
+        Ride r = viewer == null ? null : Ride.of(viewer);
+        if (r == null) {
+            source.sendFailure(Component.literal("אין עדיין רכבת"));
+            return 0;
+        }
         StringBuilder text = new StringBuilder("=== לוח בקרה: רכבת ההרים ===\nמצב: " + r.state
                 + "\nהקפות: " + r.doneLaps + "/" + r.targetLaps);
         if (!r.built) {

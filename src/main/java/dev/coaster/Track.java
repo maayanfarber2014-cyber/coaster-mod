@@ -54,6 +54,22 @@ final class Track {
         return at(distance + 0.5).subtract(at(distance - 0.5)).normalize();
     }
 
+    /** A climb that gets a chain lift. Climbing into a loop does not count. */
+    boolean lift(double distance) {
+        Vec3 dir = direction(distance);
+        if (dir.y <= 0.2) return false;
+        double flat = Math.hypot(dir.x, dir.z);
+        if (flat < 0.3) return false;
+        Vec3 here = at(distance);
+        for (int o = -16; o <= 16; o++) {
+            Vec3 d = direction(distance + o), p = at(distance + o);
+            double other = Math.hypot(d.x, d.z);
+            boolean backwards = other > 0.3 && (d.x * dir.x + d.z * dir.z) / (flat * other) < -0.5;
+            if (backwards && Math.hypot(p.x - here.x, p.z - here.z) < 8 && p.y - here.y > 3) return false;
+        }
+        return true;
+    }
+
     static float yaw(Vec3 d) {
         return (float) Math.toDegrees(Math.atan2(-d.x, d.z));
     }

@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.UUID;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec3;
@@ -22,10 +23,15 @@ import net.minecraft.world.phys.Vec3;
 public final class Ride {
     public enum State { READY, RUNNING, FINISHING, STOPPED, EMERGENCY, MAINTENANCE }
 
-    private static final double SPACING = 2.3, LIFT_SPEED = 0.22, MAX_SPEED = 0.9;
+    private static final double SPACING = 2.3, LIFT_SPEED = 0.15, MAX_SPEED = 1.5,
+            MIN_SPEED = 0.3, CRUISE_SPEED = 0.4, GRAVITY = 0.02;
     private static final int PARTS = 12; // seat + 11 decorations
 
-    static Ride current = new Ride();
+    /** Every coaster in the world; building a new one never touches the others. */
+    static final List<Ride> ALL = new ArrayList<>();
+    private static Path folder;
+
+    int id;
 
     State state = State.READY;
     String fault = "";
@@ -42,7 +48,50 @@ public final class Ride {
     private int ticks;
 
     static void tick(MinecraftServer server) {
-        current.step(server);
+        for (Ride ride : ALL) ride.step(server);
+    }
+
+    static Ride create(UUID owner) {
+        Ride ride = new Ride();
+        ride.id = ALL.stream().mapToInt(r -> r.id).max().orElse(0) + 1;
+        ride.owner = owner;
+        ride.file = folder.resolve(ride.id + ".properties");
+        ALL.add(ride);
+        return ride;
+    }
+
+    /** The unfinished track of this player that is closest to the point, or null. */
+    static Ride draft(UUID owner, Vec3 point) {
+        Ride best = null;
+        double nearest = Double.MAX_VALUE;
+        for (Ride r : ALL) {
+            if (r.built || r.points.isEmpty() || !owner.equals(r.owner)) continue;
+            double d = Math.min(point.distanceTo(r.points.get(0)), point.distanceTo(r.points.get(r.points.size() - 1)));
+            if (d < nearest) {
+                best = r;
+                nearest = d;
+            }
+        }
+        return best;
+    }
+
+    static Ride nearest(Vec3 point) {
+        Ride best = null;
+        for (Ride r : ALL) {
+            if (!r.points.isEmpty() && (best == null || point.distanceTo(r.points.get(0)) < point.distanceTo(best.points.get(0)))) best = r;
+        }
+        return best;
+    }
+
+    /** The ride the player is sitting in, otherwise the one with the closest station. */
+    static Ride of(ServerPlayer player) {
+        Entity vehicle = player.getVehicle();
+        if (vehicle != null) {
+            for (Ride r : ALL) {
+                if (r.train.contains(vehicle.getUUID())) return r;
+            }
+        }
+        return nearest(player.position());
     }
 
     private void step(MinecraftServer server) {
@@ -59,8 +108,18 @@ public final class Ride {
 
     private void drive(MinecraftServer server) {
         double slope = track.direction(distance).y;
-        speed = (speed - 0.018 * slope) * 0.996;
-        speed = Math.max(LIFT_SPEED, Math.min(MAX_SPEED, speed));
+        if (track.lift(distance)) {
+            // the chain catches the train and pulls it up slowly
+            speed = speed > LIFT_SPEED ? Math.max(LIFT_SPEED, speed - 0.04) : LIFT_SPEED;
+        } else {
+            // energy: the further the train drops, the faster it gets
+            speed = Math.sqrt(Math.max(MIN_SPEED * MIN_SPEED, speed * speed - 2 * GRAVITY * slope * speed));
+            if (slope > -0.15) {
+                // after the drop, ease back to the normal speed
+                speed += (CRUISE_SPEED - speed) * (speed > CRUISE_SPEED ? 0.012 : 0.05);
+            }
+            speed = Math.min(MAX_SPEED, speed);
+        }
 
         double remaining = targetLaps * track.length - (doneLaps * track.length + distance);
         state = doneLaps == targetLaps - 1 ? State.FINISHING : State.RUNNING;
@@ -79,6 +138,9 @@ public final class Ride {
                 return;
             }
             save();
+        }
+        if (ticks % 6 == 0 && track.lift(distance)) {
+            World.run(server, "playsound minecraft:block.chain.step neutral @a " + World.pos(track.at(distance)) + " 1 0.7");
         }
         if (ticks % 10 == 0) {
             World.run(server, "playsound minecraft:entity.minecart.riding neutral @a " + World.pos(track.at(distance)) + " 1 1");
@@ -173,6 +235,7 @@ public final class Ride {
         remove(server);
         track = new Track(points);
         if (track.length < cars * SPACING + 20) return "המסלול קצר מדי";
+        World.ride = id;
         World.rails(server, track);
         World.station(server, track);
         for (int car = 0; car < cars; car++) {
@@ -181,7 +244,7 @@ public final class Ride {
             float yaw = Track.yaw(dir), pitch = Track.pitch(dir);
             UUID seat = UUID.randomUUID();
             World.run(server, "summon minecraft:minecart " + World.pos(p) + " {" + World.uuid(seat)
-                    + ",Tags:[\"coaster\",\"coaster_train\"],NoGravity:1b,Invulnerable:1b}");
+                    + ",Tags:[\"coaster\",\"coaster_train\",\"coaster_r" + id + "\"],NoGravity:1b,Invulnerable:1b}");
             train.add(seat);
             String c = car % 2 == 0 ? "purple_concrete" : "blue_concrete";
             String trim = car % 2 == 0 ? "magenta_concrete" : "light_blue_concrete";
@@ -259,7 +322,8 @@ public final class Ride {
 
     /** Straight red lines between the points while the track is being laid. */
     private void preview(MinecraftServer server) {
-        World.run(server, "kill @e[tag=coaster_preview]");
+        World.run(server, "kill @e[tag=coaster_preview,tag=coaster_r" + id + "]");
+        World.ride = id;
         World.box(server, UUID.randomUUID(), "coaster_preview", points.get(0), 0, 0, "gold_block", -0.4, -0.3, -0.4, 0.8, 0.2, 0.8);
         for (int i = 1; i < points.size(); i++) {
             Vec3 from = points.get(i - 1), line = points.get(i).subtract(from), dir = line.normalize();
@@ -272,7 +336,7 @@ public final class Ride {
 
     /** Removes rails, train and signs. Station blocks stay in the world. */
     void remove(MinecraftServer server) {
-        World.run(server, "kill @e[tag=coaster]");
+        World.run(server, "kill @e[tag=coaster_r" + id + "]");
         train.clear();
         built = false;
         state = State.READY;
@@ -297,10 +361,23 @@ public final class Ride {
     // ---------- saving ----------
 
     static void load(MinecraftServer server) {
+        ALL.clear();
+        folder = server.getWorldPath(LevelResource.ROOT).resolve("coaster-rides");
+        try {
+            Files.createDirectories(folder);
+        } catch (IOException e) {
+            return;
+        }
+        for (int i = 1; i <= 100; i++) {
+            if (Files.exists(folder.resolve(i + ".properties"))) read(i);
+        }
+    }
+
+    private static void read(int number) {
         Ride ride = new Ride();
-        ride.file = server.getWorldPath(LevelResource.ROOT).resolve("coaster-v4.properties");
-        current = ride;
-        if (!Files.exists(ride.file)) return;
+        ride.id = number;
+        ride.file = folder.resolve(number + ".properties");
+        ALL.add(ride);
         Properties p = new Properties();
         try (Reader in = Files.newBufferedReader(ride.file, StandardCharsets.UTF_8)) {
             p.load(in);
@@ -334,8 +411,8 @@ public final class Ride {
     }
 
     static void unload() {
-        current.save();
-        current = new Ride();
+        ALL.forEach(Ride::save);
+        ALL.clear();
     }
 
     void save() {

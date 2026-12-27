@@ -1,5 +1,6 @@
 package dev.coaster;
 
+import java.util.UUID;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
@@ -36,21 +37,35 @@ final class BuilderItem extends Item {
     }
 
     private void place(ServerPlayer player, Vec3 point) {
-        Ride ride = Ride.current;
-        if (!player.getAbilities().instabuild || ride.owner != null && !ride.owner.equals(player.getUUID())) {
-            say(player, "רק בעל המתקן, במצב Creative, יכול לבנות");
+        if (!player.getAbilities().instabuild) {
+            say(player, "אפשר לבנות רק במצב Creative");
             return;
         }
-        ride.owner = player.getUUID();
         var server = player.level().getServer();
         if (player.level() != server.overworld()) {
             say(player, "אפשר לבנות רק בעולם הרגיל");
-        } else if (ride.state == Ride.State.RUNNING || ride.state == Ride.State.FINISHING) {
-            say(player, "הרכבת בנסיעה");
-        } else if (station) {
+            return;
+        }
+        UUID me = player.getUUID();
+        Ride draft = Ride.draft(me, point);
+        Ride close = Ride.nearest(point);
+        boolean atStation = close != null && point.distanceTo(close.points.get(0)) < 4;
+        if (station) {
+            if (close != null && close != draft && point.distanceTo(close.points.get(0)) < 8) {
+                say(player, "קרוב מדי לתחנה של רכבת אחרת");
+                return;
+            }
+            // only a barely started track is replaced; everything else stays
+            Ride ride = draft != null && draft.points.size() < 4 ? draft : Ride.create(me);
             say(player, ride.placeStation(server, point));
+        } else if (player.isShiftKeyDown() && atStation && close.built && me.equals(close.owner)) {
+            boolean moving = close.state == Ride.State.RUNNING || close.state == Ride.State.FINISHING;
+            String problem = moving ? "הרכבת בנסיעה" : close.edit(server);
+            say(player, problem == null ? "מצב עריכה" : problem);
+        } else if (draft == null) {
+            say(player, "קודם הצב תחנה (לעריכת רכבת: Shift + לחיצה ליד התחנה שלה)");
         } else {
-            say(player, ride.addPoint(server, point, player.isShiftKeyDown()));
+            say(player, draft.addPoint(server, point, player.isShiftKeyDown()));
         }
     }
 

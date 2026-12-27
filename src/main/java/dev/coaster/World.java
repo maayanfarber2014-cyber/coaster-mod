@@ -7,6 +7,8 @@ import net.minecraft.world.phys.Vec3;
 
 /** Builds things in the overworld through ordinary game commands. */
 final class World {
+    static int ride; // whose entities are being drawn right now
+
     static void run(MinecraftServer server, String command) {
         server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), command);
     }
@@ -25,7 +27,7 @@ final class World {
                     double x, double y, double z, double w, double h, double l) {
         run(server, String.format(Locale.ROOT,
                 "summon minecraft:block_display %s {%s,"
-                        + (!tag.equals("coaster_support") ? "brightness:{sky:15,block:15}," : "") + "Tags:[\"coaster\",\"%s\"],Rotation:[%.2ff,%.2ff],teleport_duration:2,"
+                        + (!tag.equals("coaster_support") ? "brightness:{sky:15,block:15}," : "") + "Tags:[\"coaster\",\"%s\",\"coaster_r" + ride + "\"],Rotation:[%.2ff,%.2ff],teleport_duration:2,"
                         + "block_state:{Name:\"minecraft:%s\"},transformation:{translation:[%.3ff,%.3ff,%.3ff],scale:[%.3ff,%.3ff,%.3ff],"
                         + "left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f]}}",
                 pos(at), uuid(id), tag, yaw, pitch, block, x, y, z, w, h, l));
@@ -33,7 +35,7 @@ final class World {
 
     static void text(MinecraftServer server, Vec3 at, String text) {
         run(server, "summon minecraft:text_display " + pos(at)
-                + " {Tags:[\"coaster\",\"coaster_station\"],billboard:\"center\",text:\"" + text + "\"}");
+                + " {Tags:[\"coaster\",\"coaster_station\",\"coaster_r" + ride + "\"],billboard:\"center\",text:\"" + text + "\"}");
     }
 
     static void rails(MinecraftServer server, Track track) {
@@ -44,6 +46,10 @@ final class World {
             Vec3 p = track.at(d), dir = track.direction(d);
             float yaw = Track.yaw(dir), pitch = Track.pitch(dir);
             run(server, "forceload add " + (int) Math.floor(p.x) + " " + (int) Math.floor(p.z));
+            if (track.lift(d)) { // the chain between the rails
+                box(server, UUID.randomUUID(), "coaster_rail", p, yaw, pitch, "iron_chain\",Properties:{axis:\"z",
+                        -0.5, -0.72, -0.5, 1, 1, 1);
+            }
             // neon rails: purple with white marks on one side, light blue on the other
             box(server, UUID.randomUUID(), "coaster_rail", p, yaw, pitch,
                     i % 6 == 5 ? "white_concrete" : "purple_concrete", -0.62, -0.18, -0.6, 0.18, 0.18, 1.2);

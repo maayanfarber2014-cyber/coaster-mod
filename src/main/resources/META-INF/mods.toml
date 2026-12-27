@@ -6,7 +6,6 @@ license="All Rights Reserved"
 modId="coaster"
 version="0.1.0"
 displayName="לולאת הרכבת"
-logoFile="logo.png"
 description='''Roller coaster control system'''
 
 [[dependencies.coaster]]

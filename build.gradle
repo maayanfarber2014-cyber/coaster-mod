@@ -5,6 +5,9 @@ plugins {
 
 version = '0.1.0'
 group = 'dev.coaster'
+def mcVersion = findProperty('mc_version') ?: '26.1.2'
+def forgeVersion = findProperty('forge_version') ?: '64.1.0'
+base.archivesName = "coaster-mc${mcVersion}"
 java.toolchain.languageVersion = JavaLanguageVersion.of(25)
 
 minecraft {
@@ -23,8 +26,17 @@ repositories {
 }
 
 dependencies {
-    implementation minecraft.dependency('net.minecraftforge:forge:26.1.2-64.1.0')
+    implementation minecraft.dependency("net.minecraftforge:forge:${mcVersion}-${forgeVersion}")
     annotationProcessor 'net.minecraftforge:eventbus-validator:7.0.5'
+}
+
+// opening a window changed after 26.1
+sourceSets.main.java.srcDir(mcVersion.startsWith('26.1') ? 'src/old/java' : 'src/new/java')
+
+tasks.named('processResources') {
+    inputs.property 'mc_version', mcVersion
+    filteringCharset = 'UTF-8'
+    filesMatching('META-INF/mods.toml') { expand mc_version: mcVersion }
 }
 
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }

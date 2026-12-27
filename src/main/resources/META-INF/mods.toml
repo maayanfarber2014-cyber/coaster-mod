@@ -5,7 +5,8 @@ license="All Rights Reserved"
 [[mods]]
 modId="coaster"
 version="0.1.0"
-displayName="Coaster Control"
+displayName="לולאת הרכבת"
+logoFile="logo.png"
 description='''Roller coaster control system'''
 
 [[dependencies.coaster]]
@@ -18,6 +19,6 @@ side="BOTH"
 [[dependencies.coaster]]
 modId="minecraft"
 mandatory=true
-versionRange="[26.1.2,26.2)"
+versionRange="[${mc_version}]"
 ordering="NONE"
 side="BOTH"

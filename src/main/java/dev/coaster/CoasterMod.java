@@ -23,7 +23,7 @@ public final class CoasterMod {
     private static final DeferredRegister<CreativeModeTab> TABS = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, ID);
 
     public static final RegistryObject<Item> KEY = ITEMS.register("key",
-            () -> new Item(new Item.Properties().setId(ITEMS.key("key")).stacksTo(1)));
+            () -> new KeyItem(new Item.Properties().setId(ITEMS.key("key")).stacksTo(1)));
     public static final RegistryObject<Item> ICON = ITEMS.register("icon",
             () -> new Item(new Item.Properties().setId(ITEMS.key("icon"))));
     public static final RegistryObject<Item> STATION = ITEMS.register("station",

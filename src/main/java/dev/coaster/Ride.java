@@ -23,9 +23,7 @@ public final class Ride {
     public enum State { READY, RUNNING, FINISHING, STOPPED, EMERGENCY, MAINTENANCE }
 
     private static final double SPACING = 2.3, LIFT_SPEED = 0.22, MAX_SPEED = 0.9;
-    private static final int PARTS = 10; // seat + 9 decorations
-
-    private static final String[] COLORS = {"red", "orange", "yellow", "lime", "light_blue", "blue", "purple", "pink"};
+    private static final int PARTS = 12; // seat + 11 decorations
 
     static Ride current = new Ride();
 
@@ -185,18 +183,22 @@ public final class Ride {
             World.run(server, "summon minecraft:minecart " + World.pos(p) + " {" + World.uuid(seat)
                     + ",Tags:[\"coaster\",\"coaster_train\"],NoGravity:1b,Invulnerable:1b}");
             train.add(seat);
-            String c = COLORS[car % COLORS.length] + "_concrete";
+            String c = car % 2 == 0 ? "purple_concrete" : "blue_concrete";
+            String trim = car % 2 == 0 ? "magenta_concrete" : "light_blue_concrete";
             // block, x, y, z, width, height, length (relative to the seat, +z is forward)
             Object[][] shape = {
-                {c, -0.75, -0.05, -0.9, 1.5, 0.2, 1.8},               // floor
-                {c, -0.8, 0.1, -0.9, 0.15, 0.45, 1.8},                // side
-                {c, 0.65, 0.1, -0.9, 0.15, 0.45, 1.8},                // side
-                {c, -0.6, 0.15, -0.95, 1.2, 1.0, 0.2},                // backrest
-                {"iron_block", -0.6, 0.55, 0.35, 1.2, 0.1, 0.1},      // safety bar
-                {"black_concrete", -0.85, -0.3, -0.7, 0.2, 0.3, 1.4}, // wheels
-                {"black_concrete", 0.65, -0.3, -0.7, 0.2, 0.3, 1.4},  // wheels
-                car == 0 ? new Object[] {c, -0.6, 0.0, 0.9, 1.2, 0.4, 0.5} : new Object[] {"iron_block", -0.1, -0.05, 0.9, 0.2, 0.15, 0.5},
-                car == 0 ? new Object[] {"sea_lantern", -0.3, 0.1, 1.4, 0.6, 0.2, 0.1} : new Object[] {"white_concrete", -0.82, 0.3, -0.9, 1.64, 0.08, 0.08}
+                {"black_concrete", -0.75, -0.2, -0.95, 1.5, 0.3, 1.9},    // chassis and wheels
+                {c, -0.82, 0.1, -0.95, 0.22, 0.65, 1.9},                  // side
+                {c, 0.6, 0.1, -0.95, 0.22, 0.65, 1.9},                    // side
+                {trim, -0.84, 0.08, -0.96, 1.68, 0.1, 1.92},              // bright trim
+                {c, -0.6, 0.15, -1.0, 1.2, 0.75, 0.25},                   // back
+                {"black_concrete", -0.52, 0.9, -1.0, 0.42, 0.35, 0.22},   // headrest
+                {"black_concrete", 0.1, 0.9, -1.0, 0.42, 0.35, 0.22},     // headrest
+                car == 0 ? new Object[] {c, -0.75, 0.15, 0.9, 1.5, 0.5, 0.75} : new Object[] {trim, -0.6, 0.55, 0.65, 1.2, 0.15, 0.3},
+                car == 0 ? new Object[] {trim, -0.55, 0.65, 0.9, 1.1, 0.15, 0.45} : new Object[] {"iron_block", -0.1, 0.0, 0.95, 0.2, 0.12, 0.45},
+                // front car: two headlights; other cars: a light strip on each side
+                car == 0 ? new Object[] {"sea_lantern", -0.6, 0.25, 1.64, 0.35, 0.25, 0.06} : new Object[] {trim, -0.86, 0.5, -0.8, 0.08, 0.1, 1.6},
+                car == 0 ? new Object[] {"sea_lantern", 0.25, 0.25, 1.64, 0.35, 0.25, 0.06} : new Object[] {trim, 0.78, 0.5, -0.8, 0.08, 0.1, 1.6}
             };
             for (Object[] part : shape) {
                 UUID id = UUID.randomUUID();
@@ -227,7 +229,11 @@ public final class Ride {
 
     String addPoint(MinecraftServer server, Vec3 point, boolean undo) {
         if (points.isEmpty()) return "קודם הצב תחנה";
-        if (built) return "המסלול כבר בנוי. לעריכה: /coaster edit";
+        if (built) {
+            if (!undo) return "המסלול כבר בנוי. לעריכה: Shift + לחיצה";
+            String problem = edit(server);
+            return problem == null ? "מצב עריכה" : problem;
+        }
         if (undo) {
             if (points.size() > 1) points.remove(points.size() - 1);
         } else if (points.size() >= 4 && point.distanceTo(points.get(0)) < 3) {
@@ -259,7 +265,7 @@ public final class Ride {
             Vec3 from = points.get(i - 1), line = points.get(i).subtract(from), dir = line.normalize();
             for (double side : new double[] {-0.55, 0.45}) {
                 World.box(server, UUID.randomUUID(), "coaster_preview", from, Track.yaw(dir), Track.pitch(dir),
-                        "red_concrete", side, -0.15, 0, 0.1, 0.12, line.length());
+                        "purple_concrete", side, -0.15, 0, 0.1, 0.12, line.length());
             }
         }
     }
@@ -292,7 +298,7 @@ public final class Ride {
 
     static void load(MinecraftServer server) {
         Ride ride = new Ride();
-        ride.file = server.getWorldPath(LevelResource.ROOT).resolve("coaster-v3.properties");
+        ride.file = server.getWorldPath(LevelResource.ROOT).resolve("coaster-v4.properties");
         current = ride;
         if (!Files.exists(ride.file)) return;
         Properties p = new Properties();

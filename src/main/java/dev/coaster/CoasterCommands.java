@@ -39,7 +39,7 @@ final class CoasterCommands {
         }));
         root.then(action("point", Role.SETUP, (c, p, r) -> {
             if (r.points.isEmpty()) return "קודם station";
-            if (r.built) return "קודם edit";
+            if (r.built) return "קודם ערוך את המסלול";
             r.points.add(p.position());
             r.save();
             return null;
@@ -58,7 +58,7 @@ final class CoasterCommands {
             return r.build(c.getSource().getServer());
         }));
         root.then(number("cars", 1, 16, Role.SETUP, (c, p, r) -> {
-            if (r.built) return "קודם edit";
+            if (r.built) return "קודם ערוך את המסלול";
             r.cars = IntegerArgumentType.getInteger(c, "n");
             r.save();
             return null;
@@ -148,7 +148,7 @@ final class CoasterCommands {
         String problem = null;
         if (role == Role.SETUP && !(isOwner && gameMaster)) problem = "רק בעל המתקן";
         else if (!isOwner && !ride.operators.contains(player.getUUID())) problem = "אין לך הרשאה";
-        else if (role == Role.KEY && !hasKey(player.getMainHandItem(), ride)) problem = "צריך להחזיק מפתח תקף (/coaster key)";
+        else if (role == Role.KEY && !hasKey(player.getMainHandItem(), ride)) problem = "צריך להחזיק מפתח תקף (מהלשונית במלאי)";
         if (problem == null) problem = action.run(ctx, player, ride);
         if (problem != null) {
             source.sendFailure(Component.literal(problem));

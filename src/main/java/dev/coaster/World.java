@@ -24,7 +24,8 @@ final class World {
     static void box(MinecraftServer server, UUID id, String tag, Vec3 at, float yaw, float pitch, String block,
                     double x, double y, double z, double w, double h, double l) {
         run(server, String.format(Locale.ROOT,
-                "summon minecraft:block_display %s {%s,Tags:[\"coaster\",\"%s\"],Rotation:[%.2ff,%.2ff],teleport_duration:2,"
+                "summon minecraft:block_display %s {%s,"
+                        + (!tag.equals("coaster_support") ? "brightness:{sky:15,block:15}," : "") + "Tags:[\"coaster\",\"%s\"],Rotation:[%.2ff,%.2ff],teleport_duration:2,"
                         + "block_state:{Name:\"minecraft:%s\"},transformation:{translation:[%.3ff,%.3ff,%.3ff],scale:[%.3ff,%.3ff,%.3ff],"
                         + "left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f]}}",
                 pos(at), uuid(id), tag, yaw, pitch, block, x, y, z, w, h, l));
@@ -43,17 +44,23 @@ final class World {
             Vec3 p = track.at(d), dir = track.direction(d);
             float yaw = Track.yaw(dir), pitch = Track.pitch(dir);
             run(server, "forceload add " + (int) Math.floor(p.x) + " " + (int) Math.floor(p.z));
-            for (double side : new double[] {-0.55, 0.45}) {
-                box(server, UUID.randomUUID(), "coaster_rail", p, yaw, pitch, "red_concrete", side, -0.15, -0.6, 0.1, 0.12, 1.2);
-            }
+            // neon rails: purple with white marks on one side, light blue on the other
+            box(server, UUID.randomUUID(), "coaster_rail", p, yaw, pitch,
+                    i % 6 == 5 ? "white_concrete" : "purple_concrete", -0.62, -0.18, -0.6, 0.18, 0.18, 1.2);
+            box(server, UUID.randomUUID(), "coaster_rail", p, yaw, pitch,
+                    "light_blue_concrete", 0.44, -0.18, -0.6, 0.18, 0.18, 1.2);
+            box(server, UUID.randomUUID(), "coaster_rail", p, yaw, pitch, "blue_concrete", -0.12, -0.55, -0.6, 0.24, 0.2, 1.2);
             if (i % 2 == 0) {
-                box(server, UUID.randomUUID(), "coaster_rail", p, yaw, pitch, "red_concrete", -0.6, -0.25, -0.1, 1.2, 0.1, 0.2);
+                box(server, UUID.randomUUID(), "coaster_rail", p, yaw, pitch, "magenta_concrete", -0.55, -0.34, -0.1, 1.1, 0.12, 0.2);
             }
-            if (i % 8 == 0 && dir.y > -0.5 && dir.y < 0.5) {
-                box(server, UUID.randomUUID(), "coaster_rail", p, 0, 0, "light_gray_concrete", -0.1, -4.25, -0.1, 0.2, 4, 0.2);
-            }
-            if (i % 12 == 0) {
-                box(server, UUID.randomUUID(), "coaster_rail", p, yaw, pitch, "sea_lantern", -0.15, -0.35, -0.15, 0.3, 0.12, 0.3);
+            // twin support towers down to the station's ground level
+            double height = p.y - (track.at(0).y - 1.35) - 0.5;
+            if (i % 6 == 0 && height > 1 && Math.abs(dir.y) < 0.5) {
+                for (double side : new double[] {-0.8, 0.6}) {
+                    box(server, UUID.randomUUID(), "coaster_support", p, yaw, 0, "gray_concrete",
+                            side, -0.5 - height, -0.1, 0.2, height, 0.2);
+                }
+                box(server, UUID.randomUUID(), "coaster_support", p, yaw, 0, "gray_concrete", -0.8, -0.75, -0.1, 1.6, 0.2, 0.2);
             }
         }
     }
